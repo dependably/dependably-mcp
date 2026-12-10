@@ -54,14 +54,14 @@
     "test:unit": "node --test --experimental-test-coverage --enable-source-maps --test-coverage-exclude='test/**' --test-coverage-exclude='scripts/**' --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=spec --test-reporter-destination=stdout --test-coverage-lines=90 --test-coverage-branches=85 test/*.test.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.30.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "3.25.76"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
-    "@cyclonedx/cyclonedx-npm": "5.0.0",
-    "@dependably/npm-check": "1.8.0",
-    "@types/node": "22.20.0",
+    "@cyclonedx/cyclonedx-npm": "6.0.1",
+    "@dependably/npm-check": "1.10.1",
+    "@types/node": "22.20.7",
     "husky": "9.1.7",
     "typescript": "5.9.3"
   },

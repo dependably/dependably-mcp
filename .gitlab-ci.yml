@@ -28,10 +28,11 @@
 #                 private dependably (dogfood) registry
 #   release       automatic on a vX.Y.Z tag — GitLab release whose assets link
 #                 to the .mcpb bundle and checksum from that tag's build job
-#   publish:github manual on main or a vX.Y.Z tag — mirrors the commit (and tag)
-#                 to github.com/dependably/dependably-mcp, whose own workflow
-#                 tests it and attaches the bundle to the GitHub release (it
-#                 never publishes to public npm)
+#   publish:github manual on main or a vX.Y.Z tag — mirrors the commit (and that
+#                 one tag) to github.com/dependably/dependably-mcp as a single
+#                 SSH-signed squash commit (ci/mirror-to-github.sh). GitHub's
+#                 own workflow tests it and attaches the bundle to the GitHub
+#                 release (it never publishes to public npm)
 #   publish-dev   manual gate on the default branch — pushes an internal-testing
 #                 prerelease (<version>-dev.<iid>.<sha>, dist-tag `dev`) to the
 #                 same private registry
@@ -58,7 +59,24 @@
 #   SONAR_HOST_URL        — SonarQube server URL (sonarqube-check)
 #   SONAR_TOKEN           Masked — SonarQube analysis token (sonarqube-check)
 #   GITHUB_TOKEN          Protected + Masked — contents:write on the GitHub
-#                         mirror (publish:github)
+#                         mirror (publish:github). Group-level.
+#   RELEASE_SIGNING_KEY_B64  Protected + Masked, group-level — base64 of the
+#                         release bot's passphrase-less SSH signing key
+#                         (publish:github). Protected, so it is only present on
+#                         a protected ref: main and the v* tags must stay
+#                         protected or the mirror job stops with the key empty.
+#   RELEASE_BOT_EMAIL     Group-level — a verified email of the GitHub account
+#                         that holds the signing key; the committer identity of
+#                         every mirrored commit and tag (publish:github)
+#
+# GitHub's main is NOT GitLab's history. The GitHub repository requires signed
+# commits on every branch and GitLab's commits are unsigned, so publish:github
+# pushes one squash commit per run, signed by the release bot, on top of
+# GitHub's current head. Each carries a `GitLab-Source: <sha>` trailer naming
+# the GitLab commit whose tree it holds. Commit SHAs therefore differ between
+# the two hosts (trees are identical), and a vX.Y.Z tag on GitHub is a signed
+# tag on that squash commit, not GitLab's tag object. Only the tag of the tag
+# pipeline being run is mirrored; tags are never pushed in bulk.
 
 # Run ONE pipeline per change: a merge-request pipeline when an MR is open (so
 # the full suite gates the MR, not a redundant branch pipeline), the branch
@@ -150,12 +168,14 @@ stages:
 
 # Routes `apk add` through the Dependably apk pull-through proxy instead of
 # dl-cdn.alpinelinux.org, so the alpine jobs below (the three sbom-publish
-# uploads, which only need curl) obey the same rule as every npm install here.
+# uploads, which only need curl, and publish:github) obey the same rule as
+# every npm install here.
 # Verbatim from dependably-community, including its stance: an apk image with
 # no registry credentials FAILS rather than quietly falling back to the public
 # mirror. Referenced (not extended) immediately before each `apk add`, because
 # it has to run in that same shell right before the fetch. REGISTRY_URL is
-# Protected, which is fine for these default-branch-only jobs.
+# Protected, which is fine for these jobs: they run only on the default branch
+# or, for publish:github, also on a vX.Y.Z tag.
 .apk-mirror-setup:
   script:
     - |
@@ -208,7 +228,7 @@ npm-check:
         echo "ERROR: REGISTRY_KEY must be set as a CI/CD variable (used here as DEPENDABLY_TOKEN for the @dependably scope)." >&2
         exit 1
       fi
-    - DEPENDABLY_TOKEN="$REGISTRY_KEY" npx -y @dependably/npm-check@1.8.0 audit package-lock.json
+    - DEPENDABLY_TOKEN="$REGISTRY_KEY" npx -y @dependably/npm-check@1.10.1 audit package-lock.json
 
 # SonarQube analysis on the default branch. Advisory (allow_failure:true): with
 # sonar.qualitygate.wait=true the scanner exits non-zero on a red quality gate,
@@ -244,11 +264,25 @@ sonarqube-check:
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $SONAR_TOKEN'
 
-# Mirror to the public GitHub repository (github.com/dependably/dependably-mcp),
-# same shape as dependably-documentation's publish:github. Manual: a main push
-# mirrors main; a vX.Y.Z tag pipeline mirrors that tag, which is what triggers
-# the GitHub workflow's release-bundle job. Needs a
-# GITHUB_TOKEN CI/CD variable (masked) with contents:write on the mirror.
+# Mirror to the public GitHub repository (github.com/dependably/dependably-mcp).
+# Manual: a main pipeline syncs main; a vX.Y.Z tag pipeline syncs main to the
+# tagged commit and mirrors that one tag, which is what triggers the GitHub
+# workflow's release-bundle job.
+#
+# The GitHub repository requires signed commits on every branch, so GitLab's
+# (unsigned) history cannot be pushed as-is. ci/mirror-to-github.sh instead
+# creates ONE squash commit holding this commit's tree, parented on GitHub's
+# current head, SSH-signed by the release bot and carrying a
+# `GitLab-Source: <sha>` trailer; on a tag pipeline it adds a signed annotated
+# tag at that commit. No --force and no --tags: the push is a fast-forward of
+# GitHub's head, and the script refuses to run when that head does not trace
+# back to an ancestor of the commit being mirrored. The script is shared with
+# the other Dependably repositories (same model as dependably-community's
+# build/release-to-github.sh); keep the copies in step.
+#
+# Needs GITHUB_TOKEN (contents:write on the mirror), RELEASE_SIGNING_KEY_B64
+# and RELEASE_BOT_EMAIL, all group-level CI/CD variables. The signing key is
+# Protected, so the ref must be protected (main, v* tags) for it to be present.
 publish:github:
   stage: publish
   # alpine/git's ENTRYPOINT is `git`, not a shell, so it must be cleared for
@@ -257,8 +291,8 @@ publish:github:
   # this network cannot reach Docker Hub's CDN, so every image is pulled through
   # Dependably's own proxy.
   # Digest pinned 2026-09-19, resolved from alpine/git:latest (this job holds
-  # GITHUB_TOKEN with contents:write, so a moving tag must not be able to swap
-  # what runs here).
+  # GITHUB_TOKEN with contents:write and the release signing key, so a moving
+  # tag must not be able to swap what runs here).
   image:
     name: ${DEP_IMAGE_REGISTRY}/alpine/git:latest@sha256:0b5f57d22181e8b8fbe8ac5ca8754faa0d577f101b9857418f1acc43955ad464
     entrypoint: [""]
@@ -271,19 +305,15 @@ publish:github:
       when: manual
   variables:
     GIT_STRATEGY: clone
+    # Full history: the script's drift guard resolves GitHub's head back to a
+    # commit in this repository and checks it is an ancestor of this one.
     GIT_DEPTH: 0
   script:
-    - '[ -n "$GITHUB_TOKEN" ] || { echo "GITHUB_TOKEN not set in CI/CD variables" >&2; exit 1; }'
-    - git remote add github "https://x-access-token:${GITHUB_TOKEN}@github.com/dependably/dependably-mcp.git"
-    - |
-      if [ -n "${CI_COMMIT_TAG:-}" ]; then
-        echo "Mirroring tag $CI_COMMIT_TAG ($CI_COMMIT_SHA) to github.com/dependably/dependably-mcp"
-        git push github "$CI_COMMIT_SHA:refs/heads/main"
-        git push github "refs/tags/$CI_COMMIT_TAG:refs/tags/$CI_COMMIT_TAG"
-      else
-        echo "Mirroring $CI_COMMIT_SHA to github.com/dependably/dependably-mcp main"
-        git push github HEAD:refs/heads/main
-      fi
+    # The script is bash and signs with ssh-keygen; the image has neither.
+    # base64 and git come with it (SSH signing needs git 2.34 or later).
+    - !reference [.apk-mirror-setup, script]
+    - apk add --no-cache bash openssh-keygen
+    - bash ci/mirror-to-github.sh dependably/dependably-mcp
 
 build:
   stage: build
@@ -336,7 +366,7 @@ sbom:
   stage: sbom
   extends: .private-registry-setup
   variables:
-    SBOM_REACH_VERSION: "0.2.3"
+    SBOM_REACH_VERSION: "0.3.1"
   script:
     - |
       set -eu

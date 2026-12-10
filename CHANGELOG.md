@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Dependencies refreshed.** `@modelcontextprotocol/sdk` moves from 1.30.0 to 1.32.2, and the
+  packages it brings in (Express, Hono, `cross-spawn`, `proxy-addr`, `body-parser`, `qs`,
+  `fast-uri`, `ip-address` and others) move to their current patch and minor releases, which
+  clears the advisories reported against the shipped dependency tree except one: Zod stays on
+  3.25.76, because the fix for GHSA-mrhx-c7xc-m3w5 (memory use when validating very large
+  collections) exists only in Zod 4, which needs source changes. The server validates tool
+  arguments that come from the assistant, not from the network.
+
+### Changed
+
+- Build tooling: `@cyclonedx/cyclonedx-npm` 6.0.1, `@dependably/npm-check` 1.10.1, `@types/node`
+  22.20.7, and sbom-reach 0.3.1 in CI. None of it ships in the package or the bundle.
+- **The GitHub mirror is now a chain of signed commits.** The GitHub repository requires signed
+  commits, so the pipeline no longer pushes GitLab's history as it is. Each mirror run pushes one
+  commit holding the same files, signed by the release bot and naming its source in a
+  `GitLab-Source:` trailer, on top of GitHub's current `main`; a release tag is a signed tag on
+  that commit. Existing clones fast-forward with `git pull`. Commit hashes on GitHub no longer
+  match the ones on GitLab.
+
 ## [1.2.1] - 2026-10-25
 
 The server is the same as in 1.2.0: nothing in `src/` changed, and the manifest only carries the
