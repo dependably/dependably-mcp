@@ -59,7 +59,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
-    "@cyclonedx/cyclonedx-npm": "6.0.1",
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@dependably/npm-check": "1.10.1",
     "@types/node": "22.20.7",
     "husky": "9.1.7",
